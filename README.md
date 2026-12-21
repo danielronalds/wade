@@ -106,6 +106,7 @@ not stopped by `wade stop`.
 | `Ctrl + K` | Open the command palette |
 | `Ctrl + P` | Open the workspace picker |
 | `Ctrl + S` | Open the active-workspace picker |
+| `Ctrl + Alt + S` | Open the worktree switcher (`Ctrl + Option + S` on macOS) |
 | `Ctrl + Alt + T` | Toggle the scratchpad (`Ctrl + Option + T` on macOS) |
 | `Ctrl + B`, then `1` | Switch to Terminal |
 | `Ctrl + B`, then `2` | Switch to Server |

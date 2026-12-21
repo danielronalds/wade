@@ -24,6 +24,7 @@ const emit = defineEmits<{
   openCreateWorktree: [];
   openRemoteWorktreePicker: [];
   openRemoveWorktree: [];
+  openWorktreePicker: [];
 }>();
 
 const route = useRoute();
@@ -239,6 +240,9 @@ const submitReviewCommand = computed<PaletteResult | undefined>(() => {
 const repositoryActionLabel = computed(() =>
   unavailableCommandLabel(hasRepository.value ? 'Select' : 'Not a Git workspace')
 );
+const worktreeSwitcherActionLabel = computed(() =>
+  unavailableCommandLabel(hasRepository.value ? 'Open switcher' : 'Not a Git workspace')
+);
 
 const commandDefinitions = computed<PaletteResult[]>(() => [
   {
@@ -293,6 +297,13 @@ const commandDefinitions = computed<PaletteResult[]>(() => [
     actionLabel: repositoryActionLabel.value,
     isDisabled: !hasRepository.value,
     run: openRemoveWorktree
+  },
+  {
+    id: 'open-worktree-switcher',
+    label: 'Open Worktree Switcher',
+    actionLabel: worktreeSwitcherActionLabel.value,
+    isDisabled: !hasRepository.value,
+    run: () => emit('openWorktreePicker')
   },
   {
     id: 'open-settings',

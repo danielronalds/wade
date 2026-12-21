@@ -79,6 +79,11 @@ export const useWorkspaceKeyboardShortcuts = ({
   };
 
   const handleKeydown = (event: KeyboardEvent) => {
+    if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) {
+      clearPrefix();
+      return;
+    }
+
     if (isCtrlAltShortcut(event, scratchpadTerminalKey, scratchpadTerminalCode)) {
       stopEvent(event);
       clearPrefix();

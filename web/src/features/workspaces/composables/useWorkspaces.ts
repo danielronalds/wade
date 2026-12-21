@@ -12,8 +12,13 @@ export const useWorkspaces = createSharedComposable(() => {
   const error = ref('');
 
   let syncRequest: Promise<WorkspaceSummary[] | undefined> | undefined;
+  let syncGeneration = 0;
 
-  const syncWorkspaces = () => {
+  const syncWorkspaces = ({ afterMutation = false } = {}) => {
+    if (afterMutation) {
+      syncGeneration += 1;
+    }
+
     if (syncRequest) {
       return syncRequest;
     }
@@ -23,14 +28,26 @@ export const useWorkspaces = createSharedComposable(() => {
 
     syncRequest = (async () => {
       try {
-        const { items } = await listWorkspaces();
-        const nextWorkspaces = sortWorkspaces(items);
-        storedWorkspaces.value = nextWorkspaces;
+        while (true) {
+          const requestGeneration = syncGeneration;
+          try {
+            const { items } = await listWorkspaces();
+            if (requestGeneration !== syncGeneration) {
+              continue;
+            }
 
-        return nextWorkspaces;
-      } catch (requestError) {
-        error.value = requestError instanceof Error ? requestError.message : 'Workspace request failed';
-        return undefined;
+            const nextWorkspaces = sortWorkspaces(items);
+            storedWorkspaces.value = nextWorkspaces;
+            return nextWorkspaces;
+          } catch (requestError) {
+            if (requestGeneration !== syncGeneration) {
+              continue;
+            }
+
+            error.value = requestError instanceof Error ? requestError.message : 'Workspace request failed';
+            return undefined;
+          }
+        }
       } finally {
         isSyncing.value = false;
         syncRequest = undefined;
