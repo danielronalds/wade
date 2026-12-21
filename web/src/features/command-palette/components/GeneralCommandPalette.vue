@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { deleteWorkspaceTerminals } from '@/api/generated/wade';
-import type { CurrentRepositoryContext } from '@/features/command-palette/composables/useCurrentRepositoryContext';
 import { useFuzzyItems } from '@/composables/useFuzzyItems';
 import PaletteShell from '@/features/command-palette/components/PaletteShell.vue';
 import type { PaletteNotice, PaletteResult } from '@/features/command-palette/types';
@@ -16,10 +15,6 @@ import { isReviewInProgressState } from '@/types/review';
 import { dispatchCancelReviewEvent } from '@/views/workspace/tabs/review/events/cancelReview';
 import { dispatchStartReviewEvent } from '@/views/workspace/tabs/review/events/startReview';
 import { dispatchSubmitReviewEvent } from '@/views/workspace/tabs/review/events/submitReview';
-
-const props = defineProps<{
-  currentRepositoryContext: CurrentRepositoryContext;
-}>();
 
 const emit = defineEmits<{
   close: [restoreFocus?: boolean];
@@ -57,7 +52,6 @@ const hasPendingReviewComments = computed(() =>
   workspaceSessionStore.hasPendingReviewComments(currentWorkspaceId.value)
 );
 const hasRepository = computed(() => Boolean(workspaceDetails.value?.repositoryId));
-const hasCurrentRepositoryContext = computed(() => props.currentRepositoryContext.kind === 'available');
 
 const closeTerminalsActionLabel = computed(() => {
   if (currentWorkspaceId.value === '') {
@@ -247,7 +241,7 @@ const repositoryActionLabel = computed(() =>
   unavailableCommandLabel(hasRepository.value ? 'Select' : 'Not a Git workspace')
 );
 const worktreeSwitcherActionLabel = computed(() =>
-  unavailableCommandLabel(hasCurrentRepositoryContext.value ? 'Open switcher' : 'Not a Git workspace')
+  unavailableCommandLabel(hasRepository.value ? 'Open switcher' : 'Not a Git workspace')
 );
 
 const commandDefinitions = computed<PaletteResult[]>(() => [
@@ -308,7 +302,7 @@ const commandDefinitions = computed<PaletteResult[]>(() => [
     id: 'open-worktree-switcher',
     label: 'Open Worktree Switcher',
     actionLabel: worktreeSwitcherActionLabel.value,
-    isDisabled: !hasCurrentRepositoryContext.value,
+    isDisabled: !hasRepository.value,
     run: () => emit('openWorktreePicker')
   },
   {

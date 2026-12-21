@@ -1,57 +1,61 @@
+import { onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
-import { useWorkspaces } from '@/features/workspaces/composables/useWorkspaces';
+import { isPreparingWorkspaceNavigation } from '@/router';
 import { useSettingsStore } from '@/stores/useSettingsStore';
 
 export const useWorktreeNavigation = () => {
   const router = useRouter();
-  const { syncWorkspaces } = useWorkspaces();
   const settingsStore = useSettingsStore();
+  const originRoute = router.currentRoute.value;
+  let isMounted = true;
+  let reservedTab: Window | null = null;
 
-  const reserveWorktreeTab = (): Window | undefined => {
+  const reserveWorktreeTab = () => {
     if (!settingsStore.settings.openWorktreesInNewTabs) {
-      return undefined;
+      return;
     }
 
-    const reservedTab = window.open('about:blank', '_blank');
-    if (!reservedTab) {
-      return undefined;
+    reservedTab = window.open('about:blank', '_blank');
+    if (reservedTab) {
+      reservedTab.opener = null;
     }
-
-    reservedTab.opener = null;
-    return reservedTab;
   };
 
-  const closeReservedWorktreeTab = (reservedTab: Window | undefined) => {
+  const closeReservedWorktreeTab = () => {
     if (reservedTab && !reservedTab.closed) {
       reservedTab.close();
     }
+    reservedTab = null;
   };
 
-  const navigateToWorktree = async (worktree: { workspaceId: string }, reservedTab?: Window) => {
+  const openWorktree = async (worktree: { workspaceId: string }) => {
+    if (!isMounted || router.currentRoute.value !== originRoute || isPreparingWorkspaceNavigation()) {
+      closeReservedWorktreeTab();
+      return false;
+    }
+
     const route = router.resolve({ name: 'workspace', params: { workspaceId: worktree.workspaceId } });
     if (reservedTab && !reservedTab.closed) {
       try {
         reservedTab.location.replace(new URL(route.href, window.location.href).toString());
-        return;
+        reservedTab = null;
+        return false;
       } catch {
-        closeReservedWorktreeTab(reservedTab);
+        closeReservedWorktreeTab();
       }
     }
 
-    await router.push(route);
+    const failure = await router.push(route);
+    return !failure;
   };
 
-  const openWorktree = async (worktree: { workspaceId: string }, reservedTab?: Window) => {
-    await syncWorkspaces();
-    await navigateToWorktree(worktree, reservedTab);
-  };
-
-  const openExistingWorktree = (worktree: { workspaceId: string }, reservedTab?: Window) =>
-    navigateToWorktree(worktree, reservedTab);
+  onBeforeUnmount(() => {
+    isMounted = false;
+    closeReservedWorktreeTab();
+  });
 
   return {
     closeReservedWorktreeTab,
-    openExistingWorktree,
     openWorktree,
     reserveWorktreeTab
   };

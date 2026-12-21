@@ -12,11 +12,11 @@ import {
   useRepositoryWorktreeCache,
   type CachedWorktree
 } from '@/features/workspaces/composables/useRepositoryWorktreeCache';
+import { isPreparingWorkspaceNavigation } from '@/router';
 import { useWorkspaceSessionStore } from '@/stores/useWorkspaceSessionStore';
 
 const props = defineProps<{
   repositoryId: string;
-  workspaceId: string;
 }>();
 
 const emit = defineEmits<{
@@ -27,8 +27,7 @@ const router = useRouter();
 const { syncWorkspaces } = useWorkspaces();
 const workspaceSessionStore = useWorkspaceSessionStore();
 const worktreeCache = useRepositoryWorktreeCache();
-const targetWorktreeId = ref<string | undefined>();
-const operationTargetWorktree = ref<CachedWorktree | undefined>();
+const selectedWorktree = ref<CachedWorktree>();
 const {
   clearActionError,
   isActing: isRemoving,
@@ -40,21 +39,25 @@ const {
   errorTitle: 'Worktree removal failed'
 });
 const repositoryState = computed(() => worktreeCache.observe(props.repositoryId));
-const worktrees = computed<readonly CachedWorktree[]>(() =>
-  repositoryState.value.kind === 'cached' ? repositoryState.value.worktrees : []
-);
 const removableWorktrees = computed(() => listRemovableWorktrees(repositoryState.value));
 const targetWorktree = computed(() => {
   if (isRemoving.value) {
-    return operationTargetWorktree.value;
+    return selectedWorktree.value;
   }
 
-  if (targetWorktreeId.value === undefined) {
+  const selected = selectedWorktree.value;
+  if (!selected) {
     return undefined;
   }
 
-  return removableWorktrees.value.find((worktree) => worktree.id === targetWorktreeId.value);
+  return removableWorktrees.value.find(
+    (worktree) =>
+      worktree.id === selected.id &&
+      worktree.repositoryId === selected.repositoryId &&
+      worktree.branch?.ref === selected.branch?.ref
+  );
 });
+const canRemove = computed(() => repositoryState.value.refresh.kind === 'idle' && !isRemoving.value);
 const isInitialLoad = computed(
   () => repositoryState.value.kind === 'uncached' && repositoryState.value.refresh.kind !== 'failed'
 );
@@ -95,6 +98,10 @@ const paletteSummary = computed(() => {
     return `Worktrees unavailable for ${props.repositoryId}`;
   }
 
+  if (repositoryState.value.refresh.kind === 'refreshing') {
+    return `Refreshing worktrees for ${props.repositoryId}`;
+  }
+
   const worktreeLabel = removableWorktrees.value.length === 1 ? 'worktree' : 'worktrees';
   return `${removableWorktrees.value.length} removable ${worktreeLabel}`;
 });
@@ -127,22 +134,16 @@ const navigateAfterRemovingCurrentWorktree = async (mainWorkspaceId: string | un
 };
 
 const removeSelectedWorktree = async () => {
-  if (!targetWorktree.value || isRemoving.value) {
+  if (!targetWorktree.value || !canRemove.value) {
     return;
   }
 
   const repositoryId = props.repositoryId;
-  const currentWorkspaceId = props.workspaceId;
   const target = targetWorktree.value;
   if (repositoryId === '' || target.repositoryId !== repositoryId) {
     return;
   }
 
-  const initialMainWorkspaceId = worktrees.value.find((worktree) => worktree.isMain)?.workspaceId;
-  operationTargetWorktree.value = {
-    ...target,
-    branch: target.branch ? { ...target.branch } : null
-  };
   isRemoving.value = true;
   clearActionError();
   let deletionSucceeded = false;
@@ -152,9 +153,14 @@ const removeSelectedWorktree = async () => {
     deletionSucceeded = true;
     worktreeCache.remove(repositoryId, target.id);
     workspaceSessionStore.clearWorkspaceSession(target.workspaceId);
-    const synchronisedWorkspaces = await syncWorkspaces();
+    const synchronisedWorkspaces = await syncWorkspaces({ afterMutation: true });
 
-    if (target.workspaceId === currentWorkspaceId) {
+    const currentRoute = router.currentRoute.value;
+    if (
+      currentRoute.name === 'workspace' &&
+      currentRoute.params.workspaceId === target.workspaceId &&
+      !isPreparingWorkspaceNavigation()
+    ) {
       const latestRepositoryState = worktreeCache.observe(repositoryId);
       const latestCachedMainWorkspaceId =
         latestRepositoryState.kind === 'cached'
@@ -164,34 +170,29 @@ const removeSelectedWorktree = async () => {
         (workspace) => workspace.repositoryId === repositoryId && workspace.worktree?.isMain
       )?.id;
       await navigateAfterRemovingCurrentWorktree(
-        latestCachedMainWorkspaceId ?? synchronisedMainWorkspaceId ?? initialMainWorkspaceId
+        synchronisedWorkspaces ? synchronisedMainWorkspaceId : latestCachedMainWorkspaceId
       );
       return;
     }
 
     emit('close');
   } catch (requestError) {
+    void worktreeCache.refresh(repositoryId);
     setActionError(requestError, 'Worktree removal failed');
   } finally {
-    isRemoving.value = false;
-    operationTargetWorktree.value = undefined;
-
-    const shouldKeepSelection =
-      !deletionSucceeded &&
-      props.repositoryId === repositoryId &&
-      removableWorktrees.value.some((worktree) => worktree.repositoryId === repositoryId && worktree.id === target.id);
-    if (!shouldKeepSelection) {
-      targetWorktreeId.value = undefined;
+    if (deletionSucceeded) {
+      selectedWorktree.value = undefined;
     }
+    isRemoving.value = false;
   }
 };
 
 const selectWorktree = (worktree: CachedWorktree) => {
-  if (isRemoving.value) {
+  if (!canRemove.value) {
     return;
   }
 
-  targetWorktreeId.value = worktree.id;
+  selectedWorktree.value = worktree;
   query.value = '';
   clearActionError();
 };
@@ -201,7 +202,7 @@ const cancelRemoval = () => {
     return;
   }
 
-  targetWorktreeId.value = undefined;
+  selectedWorktree.value = undefined;
   clearActionError();
 };
 
@@ -223,7 +224,7 @@ const paletteResults = computed<PaletteResult[]>(() => {
             ? `Remove ${targetWorktree.value.workspaceId}`
             : `Remove ${targetWorktree.value.workspaceId} and local branch ${branchName}`,
         actionLabel: isRemoving.value ? 'Removing' : 'Confirm remove',
-        isDisabled: isRemoving.value,
+        isDisabled: !canRemove.value,
         run: () => {
           void removeSelectedWorktree();
         }
@@ -242,7 +243,7 @@ const paletteResults = computed<PaletteResult[]>(() => {
     id: `worktree:${match.item.id}`,
     label: match.item.workspaceId,
     actionLabel: match.item.branch?.name ?? 'Remove worktree',
-    isDisabled: isRemoving.value,
+    isDisabled: !canRemove.value,
     run: () => selectWorktree(match.item)
   }));
 });
@@ -259,13 +260,9 @@ watch(
   { immediate: true }
 );
 
-watch(removableWorktrees, (nextWorktrees) => {
-  if (isRemoving.value) {
-    return;
-  }
-
-  if (targetWorktreeId.value !== undefined && !nextWorktrees.some(({ id }) => id === targetWorktreeId.value)) {
-    targetWorktreeId.value = undefined;
+watch(targetWorktree, (worktree) => {
+  if (!worktree) {
+    selectedWorktree.value = undefined;
   }
 });
 </script>

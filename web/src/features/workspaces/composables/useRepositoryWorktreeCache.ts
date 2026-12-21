@@ -20,14 +20,9 @@ export type RepositoryWorktreeState =
       refresh: RefreshState;
     };
 
-export type WorktreeRefreshResult =
-  | { kind: 'refreshed'; worktrees: readonly CachedWorktree[] }
-  | { kind: 'superseded'; worktrees: readonly CachedWorktree[] }
-  | { kind: 'failed'; message: string };
-
 export type RepositoryWorktreeCache = {
   observe: (repositoryId: string) => Readonly<RepositoryWorktreeState>;
-  refresh: (repositoryId: string) => Promise<WorktreeRefreshResult>;
+  refresh: (repositoryId: string) => Promise<void>;
   upsert: (worktree: Worktree) => void;
   remove: (repositoryId: string, worktreeId: string) => void;
 };
@@ -43,7 +38,7 @@ const worktreesStorageKey = 'wade:worktrees';
 export const useRepositoryWorktreeCache = createSharedComposable((): RepositoryWorktreeCache => {
   const storedWorktrees = useStorage<Record<string, unknown>>(worktreesStorageKey, {}, localStorage);
   const repositoryStates = reactive(new Map<string, RepositoryWorktreeEntry>());
-  const refreshRequests = new Map<string, Promise<WorktreeRefreshResult>>();
+  const refreshRequests = new Map<string, Promise<void>>();
 
   const ensureRepositoryState = (repositoryId: string) => {
     const existingState = repositoryStates.get(repositoryId);
@@ -68,8 +63,6 @@ export const useRepositoryWorktreeCache = createSharedComposable((): RepositoryW
     };
   };
 
-  const currentWorktrees = (state: RepositoryWorktreeEntry): readonly CachedWorktree[] => state.worktrees ?? [];
-
   const observe = (repositoryId: string): Readonly<RepositoryWorktreeState> => {
     if (repositoryId === '') {
       return { kind: 'uncached', refresh: { kind: 'idle' } };
@@ -83,42 +76,41 @@ export const useRepositoryWorktreeCache = createSharedComposable((): RepositoryW
     return { kind: 'cached', worktrees: state.worktrees, refresh: state.refresh };
   };
 
-  const refresh = (repositoryId: string): Promise<WorktreeRefreshResult> => {
-    if (repositoryId === '') {
-      return Promise.resolve({ kind: 'failed', message: 'Repository unavailable' });
-    }
-
+  const refresh = (repositoryId: string): Promise<void> => {
     const activeRequest = refreshRequests.get(repositoryId);
     if (activeRequest) {
       return activeRequest;
     }
 
     const state = ensureRepositoryState(repositoryId);
-    const requestGeneration = state.generation;
     state.refresh = { kind: 'refreshing' };
 
-    const refreshRequest: Promise<WorktreeRefreshResult> = (async () => {
-      try {
-        const { items } = await listRepositoryWorktrees(repositoryId);
-        const nextWorktrees = sortWorktrees(
-          items.filter((worktree) => worktree.repositoryId === repositoryId).map(toCachedWorktree)
-        );
+    const refreshRequest = (async () => {
+      // A list started before a mutation can omit new worktrees or include deleted ones.
+      while (true) {
+        const requestGeneration = state.generation;
+        try {
+          const { items } = await listRepositoryWorktrees(repositoryId);
+          if (requestGeneration !== state.generation) {
+            continue;
+          }
 
-        if (requestGeneration !== state.generation) {
+          state.worktrees = sortWorktrees(
+            items.filter((worktree) => worktree.repositoryId === repositoryId).map(toCachedWorktree)
+          );
+          persistWorktrees(repositoryId, state.worktrees);
           state.refresh = { kind: 'idle' };
-          return { kind: 'superseded', worktrees: currentWorktrees(state) };
+        } catch (requestError) {
+          if (requestGeneration !== state.generation) {
+            continue;
+          }
+
+          const message = requestError instanceof Error ? requestError.message : 'Worktrees request failed';
+          state.refresh = { kind: 'failed', message };
         }
 
-        state.worktrees = nextWorktrees;
-        state.refresh = { kind: 'idle' };
-        persistWorktrees(repositoryId, nextWorktrees);
-        return { kind: 'refreshed', worktrees: nextWorktrees };
-      } catch (requestError) {
-        const message = requestError instanceof Error ? requestError.message : 'Worktrees request failed';
-        state.refresh = { kind: 'failed', message };
-        return { kind: 'failed', message };
-      } finally {
         refreshRequests.delete(repositoryId);
+        return;
       }
     })();
 
@@ -145,6 +137,7 @@ export const useRepositoryWorktreeCache = createSharedComposable((): RepositoryW
     state.generation += 1;
     state.worktrees = sortWorktrees(nextWorktrees);
     persistWorktrees(worktree.repositoryId, state.worktrees);
+    void refresh(worktree.repositoryId);
   };
 
   const remove = (repositoryId: string, worktreeId: string) => {
@@ -155,13 +148,12 @@ export const useRepositoryWorktreeCache = createSharedComposable((): RepositoryW
     const state = ensureRepositoryState(repositoryId);
     state.generation += 1;
 
-    if (state.worktrees === undefined) {
-      return;
+    if (state.worktrees !== undefined) {
+      state.worktrees = state.worktrees.filter(({ id }) => id !== worktreeId);
+      persistWorktrees(repositoryId, state.worktrees);
     }
 
-    const nextWorktrees = state.worktrees.filter(({ id }) => id !== worktreeId);
-    state.worktrees = nextWorktrees;
-    persistWorktrees(repositoryId, nextWorktrees);
+    void refresh(repositoryId);
   };
 
   return {
@@ -174,10 +166,6 @@ export const useRepositoryWorktreeCache = createSharedComposable((): RepositoryW
 
 export const listRemovableWorktrees = (state: RepositoryWorktreeState): readonly CachedWorktree[] =>
   state.kind === 'cached' ? state.worktrees.filter((worktree) => worktree.isRemovable) : [];
-
-export const recordCreatedWorktree = (cache: RepositoryWorktreeCache, worktree: Worktree) => {
-  cache.upsert(worktree);
-};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

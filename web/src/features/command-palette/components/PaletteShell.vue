@@ -66,7 +66,15 @@ const runSelectedResult = () => {
 };
 
 const handleKeydown = (event: KeyboardEvent) => {
+  if (event.isComposing) {
+    return;
+  }
+
   switch (event.key) {
+    case 'Tab':
+      event.preventDefault();
+      searchInput.value?.focus();
+      break;
     case 'Escape':
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -85,7 +93,9 @@ const handleKeydown = (event: KeyboardEvent) => {
     case 'Enter':
       event.preventDefault();
       event.stopImmediatePropagation();
-      runSelectedResult();
+      if (!event.repeat) {
+        runSelectedResult();
+      }
       break;
   }
 };
@@ -93,6 +103,7 @@ const handleKeydown = (event: KeyboardEvent) => {
 watch([() => props.query, () => props.results], ([query, results], [previousQuery, previousResults]) => {
   if (query !== previousQuery) {
     selectedIndex.value = 0;
+    scrollSelectedResultIntoView();
     return;
   }
 
@@ -101,6 +112,7 @@ watch([() => props.query, () => props.results], ([query, results], [previousQuer
     const nextSelectedIndex = results.findIndex((result) => result.id === previouslySelectedId);
     if (nextSelectedIndex !== -1) {
       selectedIndex.value = nextSelectedIndex;
+      scrollSelectedResultIntoView();
       return;
     }
   }
@@ -110,6 +122,7 @@ watch([() => props.query, () => props.results], ([query, results], [previousQuer
   }
 
   selectedIndex.value = Math.max(0, results.length - 1);
+  scrollSelectedResultIntoView();
 });
 
 onMounted(() => {
@@ -164,10 +177,12 @@ onBeforeUnmount(() => {
                 :id="resultId(index)"
                 class="command-palette-result"
                 type="button"
+                tabindex="-1"
                 :disabled="result.isDisabled"
                 :data-selected="String(index === selectedIndex)"
                 :title="result.title"
                 @mouseenter="selectedIndex = index"
+                @mousedown.prevent
                 @click="runResult(result)"
               >
                 <span class="command-palette-result-presentation">

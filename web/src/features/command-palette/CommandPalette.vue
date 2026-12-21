@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import ActiveWorkspacePalette from '@/features/command-palette/components/ActiveWorkspacePalette.vue';
 import GeneralCommandPalette from '@/features/command-palette/components/GeneralCommandPalette.vue';
 import RemoteRepositoryPalette from '@/features/command-palette/components/RemoteRepositoryPalette.vue';
@@ -9,8 +10,8 @@ import RemoteWorktreePalette from '@/features/command-palette/components/worktre
 import RemoveWorktreePalette from '@/features/command-palette/components/worktrees/RemoveWorktreePalette.vue';
 import WorktreePalette from '@/features/command-palette/components/worktrees/WorktreePalette.vue';
 import { useCommandPaletteKeyboardShortcuts } from '@/features/command-palette/composables/useCommandPaletteKeyboardShortcuts';
-import { useCurrentRepositoryContext } from '@/features/command-palette/composables/useCurrentRepositoryContext';
 import { useRepositoryWorktreeCache } from '@/features/workspaces/composables/useRepositoryWorktreeCache';
+import { useWorkspaceDetailsStore } from '@/stores/useWorkspaceDetailsStore';
 
 const PaletteModes = {
   Workspaces: 'workspaces',
@@ -25,24 +26,24 @@ const PaletteModes = {
 
 type PaletteMode = (typeof PaletteModes)[keyof typeof PaletteModes];
 
+const isOpen = defineModel<boolean>('open', { required: true });
+const route = useRoute();
+const workspaceDetailsStore = useWorkspaceDetailsStore();
 const activePalette = ref<PaletteMode | undefined>();
-const { context: currentRepositoryContext, currentWorkspaceId } = useCurrentRepositoryContext();
 const worktreeCache = useRepositoryWorktreeCache();
+const currentWorkspaceId = computed(() => (route.name === 'workspace' ? String(route.params.workspaceId ?? '') : ''));
 const currentRepositoryId = computed(() =>
-  currentRepositoryContext.value.kind === 'available' ? currentRepositoryContext.value.repositoryId : ''
+  currentWorkspaceId.value === ''
+    ? ''
+    : (workspaceDetailsStore.getWorkspaceDetails(currentWorkspaceId.value)?.repositoryId ?? '')
 );
+const worktreeModes: readonly PaletteMode[] = [
+  PaletteModes.CreateWorktree,
+  PaletteModes.RemoteWorktree,
+  PaletteModes.RemoveWorktree,
+  PaletteModes.Worktrees
+];
 let previouslyFocusedElement: HTMLElement | null = null;
-
-const restorePreviousFocus = () => {
-  const element = previouslyFocusedElement;
-  previouslyFocusedElement = null;
-
-  if (!element || !document.contains(element)) {
-    return;
-  }
-
-  element.focus();
-};
 
 const openPalette = (mode: PaletteMode) => {
   if (!activePalette.value) {
@@ -50,6 +51,7 @@ const openPalette = (mode: PaletteMode) => {
   }
 
   activePalette.value = mode;
+  isOpen.value = true;
 };
 
 const closePalette = (restoreFocus = true) => {
@@ -58,22 +60,32 @@ const closePalette = (restoreFocus = true) => {
   }
 
   activePalette.value = undefined;
-
-  if (restoreFocus) {
-    void nextTick(restorePreviousFocus);
-    return;
-  }
-
+  isOpen.value = false;
+  const element = previouslyFocusedElement;
   previouslyFocusedElement = null;
+  if (restoreFocus && element) {
+    void nextTick(() => {
+      if (!activePalette.value && element.isConnected) {
+        element.focus();
+      }
+    });
+  }
 };
 
 const openRepositoryWorktreePalette = (mode: PaletteMode) => {
-  if (currentRepositoryContext.value.kind === 'unavailable') {
-    return;
+  if (currentRepositoryId.value === '') {
+    return false;
   }
 
   openPalette(mode);
+  return true;
 };
+
+watch([() => route.fullPath, currentRepositoryId], ([path], [previousPath]) => {
+  if (activePalette.value && worktreeModes.includes(activePalette.value)) {
+    closePalette(path === previousPath);
+  }
+});
 
 watch(
   currentRepositoryId,
@@ -108,7 +120,6 @@ useCommandPaletteKeyboardShortcuts({
     @open-remote-worktree-picker="openRepositoryWorktreePalette(PaletteModes.RemoteWorktree)"
     @open-remove-worktree="openRepositoryWorktreePalette(PaletteModes.RemoveWorktree)"
     @open-worktree-picker="openRepositoryWorktreePalette(PaletteModes.Worktrees)"
-    :current-repository-context="currentRepositoryContext"
   />
   <RemoteRepositoryPalette v-if="activePalette === PaletteModes.RemoteRepository" @close="closePalette" />
   <CreateWorktreePalette
@@ -124,7 +135,6 @@ useCommandPaletteKeyboardShortcuts({
   <RemoveWorktreePalette
     v-if="activePalette === PaletteModes.RemoveWorktree"
     :repository-id="currentRepositoryId"
-    :workspace-id="currentWorkspaceId"
     @close="closePalette"
   />
   <WorktreePalette

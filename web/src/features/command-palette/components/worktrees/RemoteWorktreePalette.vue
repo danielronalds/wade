@@ -6,10 +6,8 @@ import PaletteShell from '@/features/command-palette/components/PaletteShell.vue
 import { usePaletteRequestState } from '@/features/command-palette/composables/usePaletteRequestState';
 import { useWorktreeNavigation } from '@/features/command-palette/composables/useWorktreeNavigation';
 import type { PaletteResult } from '@/features/command-palette/types';
-import {
-  recordCreatedWorktree,
-  useRepositoryWorktreeCache
-} from '@/features/workspaces/composables/useRepositoryWorktreeCache';
+import { useRepositoryWorktreeCache } from '@/features/workspaces/composables/useRepositoryWorktreeCache';
+import { useWorkspaces } from '@/features/workspaces/composables/useWorkspaces';
 
 const props = defineProps<{
   repositoryId: string;
@@ -19,13 +17,9 @@ const emit = defineEmits<{
   close: [restoreFocus?: boolean];
 }>();
 
-const {
-  closeReservedWorktreeTab,
-  openExistingWorktree: navigateToExistingWorktree,
-  openWorktree: navigateToWorktree,
-  reserveWorktreeTab
-} = useWorktreeNavigation();
+const { closeReservedWorktreeTab, openWorktree, reserveWorktreeTab } = useWorktreeNavigation();
 const worktreeCache = useRepositoryWorktreeCache();
+const { syncWorkspaces } = useWorkspaces();
 const remoteBranches = ref<Branch[]>([]);
 const createdWorktree = ref<Worktree | undefined>();
 const copyWarnings = computed(() => createdWorktree.value?.ignoredFileCopyWarnings ?? []);
@@ -84,11 +78,6 @@ const statusMessage = computed(() => {
   return 'No matching remote branches';
 });
 
-const openWorktree = async (worktree: Worktree, reservedTab?: Window) => {
-  await navigateToWorktree(worktree, reservedTab);
-  emit('close', false);
-};
-
 const loadRemoteBranches = async () => {
   isLoading.value = true;
   clearErrors();
@@ -103,36 +92,40 @@ const loadRemoteBranches = async () => {
   }
 };
 
-const createOrOpenRemoteBranch = async (branch: Branch) => {
-  if (isCreating.value) {
-    return;
-  }
-
-  if (branch.checkedOutWorkspaceId) {
-    await navigateToExistingWorktree({ workspaceId: branch.checkedOutWorkspaceId }, reserveWorktreeTab());
-    emit('close', false);
+const createOrOpenRemoteBranch = async (branch?: Branch) => {
+  if (isCreating.value || (!branch && !createdWorktree.value)) {
     return;
   }
 
   isCreating.value = true;
   clearActionError();
-  createdWorktree.value = undefined;
-
-  const reservedTab = reserveWorktreeTab();
 
   try {
-    const worktree = await createRepositoryWorktree(props.repositoryId, { branchRef: branch.ref });
-    recordCreatedWorktree(worktreeCache, worktree);
-    if ((worktree.ignoredFileCopyWarnings?.length ?? 0) > 0) {
-      closeReservedWorktreeTab(reservedTab);
-      createdWorktree.value = worktree;
-      query.value = '';
-      return;
+    reserveWorktreeTab();
+    let workspaceId = createdWorktree.value?.workspaceId ?? branch?.checkedOutWorkspaceId;
+    if (createdWorktree.value) {
+      await syncWorkspaces();
+    } else if (!workspaceId && branch) {
+      const worktree = await createRepositoryWorktree(props.repositoryId, { branchRef: branch.ref });
+      worktreeCache.upsert(worktree);
+      const discovery = syncWorkspaces({ afterMutation: true });
+      if ((worktree.ignoredFileCopyWarnings?.length ?? 0) > 0) {
+        closeReservedWorktreeTab();
+        createdWorktree.value = worktree;
+        query.value = '';
+        return;
+      }
+
+      await discovery;
+      workspaceId = worktree.workspaceId;
     }
 
-    await openWorktree(worktree, reservedTab);
+    if (workspaceId) {
+      const changedWorkspace = await openWorktree({ workspaceId });
+      emit('close', !changedWorkspace);
+    }
   } catch (requestError) {
-    closeReservedWorktreeTab(reservedTab);
+    closeReservedWorktreeTab();
     setActionError(requestError, 'Worktree request failed');
   } finally {
     isCreating.value = false;
@@ -164,11 +157,9 @@ const paletteResults = computed<PaletteResult[]>(() => {
         id: 'open-created-worktree',
         label: `Open ${createdWorktree.value.workspaceId}`,
         actionLabel: 'Open worktree',
-        isDisabled: false,
+        isDisabled: isCreating.value,
         run: () => {
-          if (createdWorktree.value) {
-            void openWorktree(createdWorktree.value, reserveWorktreeTab());
-          }
+          void createOrOpenRemoteBranch();
         }
       }
     ];

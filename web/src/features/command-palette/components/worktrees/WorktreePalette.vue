@@ -20,9 +20,15 @@ const emit = defineEmits<{
   close: [restoreFocus?: boolean];
 }>();
 
-const { openExistingWorktree: navigateToWorktree, reserveWorktreeTab } = useWorktreeNavigation();
+const { closeReservedWorktreeTab, openWorktree, reserveWorktreeTab } = useWorktreeNavigation();
 const worktreeCache = useRepositoryWorktreeCache();
-const { query, updateQuery } = usePaletteRequestState({ errorTitle: 'Worktree switch failed' });
+const {
+  isActing: isOpening,
+  notice: actionNotice,
+  query,
+  setActionError,
+  updateQuery
+} = usePaletteRequestState({ errorTitle: 'Worktree switch failed' });
 const repositoryState = computed(() => worktreeCache.observe(props.repositoryId));
 const worktrees = computed<readonly CachedWorktree[]>(() =>
   repositoryState.value.kind === 'cached' ? repositoryState.value.worktrees : []
@@ -31,14 +37,16 @@ const refreshError = computed(() => {
   const refresh = repositoryState.value.refresh;
   return refresh.kind === 'failed' ? refresh.message : '';
 });
-const notice = computed<PaletteNotice | undefined>(() =>
-  refreshError.value === ''
-    ? undefined
-    : {
-        tone: 'error',
-        title: 'Worktrees refresh failed',
-        messages: [refreshError.value]
-      }
+const notice = computed<PaletteNotice | undefined>(
+  () =>
+    actionNotice.value ??
+    (refreshError.value === ''
+      ? undefined
+      : {
+          tone: 'error',
+          title: 'Worktrees refresh failed',
+          messages: [refreshError.value]
+        })
 );
 const isInitialLoad = computed(
   () => repositoryState.value.kind === 'uncached' && repositoryState.value.refresh.kind !== 'failed'
@@ -76,15 +84,27 @@ const statusMessage = computed(() => {
 const isCurrentWorktree = (worktree: CachedWorktree) => worktree.workspaceId === props.currentWorkspaceId;
 const worktreeBranchLabel = (worktree: CachedWorktree) => worktree.branch?.name ?? 'detached HEAD';
 
-const selectWorktree = (worktree: CachedWorktree) => {
+const selectWorktree = async (worktree: CachedWorktree) => {
+  if (isOpening.value) {
+    return;
+  }
+
   if (isCurrentWorktree(worktree)) {
     emit('close');
     return;
   }
 
-  const reservedTab = reserveWorktreeTab();
-  emit('close', false);
-  void navigateToWorktree({ workspaceId: worktree.workspaceId }, reservedTab);
+  isOpening.value = true;
+  try {
+    reserveWorktreeTab();
+    const changedWorkspace = await openWorktree(worktree);
+    emit('close', !changedWorkspace);
+  } catch (error) {
+    closeReservedWorktreeTab();
+    setActionError(error, 'Worktree switch failed');
+  } finally {
+    isOpening.value = false;
+  }
 };
 
 const { matchingItems: matchingWorktrees } = useFuzzyItems(worktrees, query, worktreeBranchLabel, (worktree) => [
@@ -98,10 +118,14 @@ const paletteResults = computed<PaletteResult[]>(() =>
   matchingWorktrees.value.map((match) => ({
     id: `worktree:${match.item.id}`,
     label: worktreeBranchLabel(match.item),
+    secondaryLabel: match.item.branch ? undefined : match.item.workspaceId,
     leadingIcon: GitBranch,
-    title: worktreeBranchLabel(match.item),
-    isDisabled: false,
-    run: () => selectWorktree(match.item)
+    title: `${worktreeBranchLabel(match.item)} (${match.item.workspaceId})`,
+    actionLabel: isCurrentWorktree(match.item) ? 'Current worktree' : undefined,
+    isDisabled: isOpening.value,
+    run: () => {
+      void selectWorktree(match.item);
+    }
   }))
 );
 

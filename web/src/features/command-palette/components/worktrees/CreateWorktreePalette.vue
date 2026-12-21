@@ -5,10 +5,8 @@ import PaletteShell from '@/features/command-palette/components/PaletteShell.vue
 import { usePaletteRequestState } from '@/features/command-palette/composables/usePaletteRequestState';
 import { useWorktreeNavigation } from '@/features/command-palette/composables/useWorktreeNavigation';
 import type { PaletteResult } from '@/features/command-palette/types';
-import {
-  recordCreatedWorktree,
-  useRepositoryWorktreeCache
-} from '@/features/workspaces/composables/useRepositoryWorktreeCache';
+import { useRepositoryWorktreeCache } from '@/features/workspaces/composables/useRepositoryWorktreeCache';
+import { useWorkspaces } from '@/features/workspaces/composables/useWorkspaces';
 
 const props = defineProps<{
   repositoryId: string;
@@ -18,8 +16,9 @@ const emit = defineEmits<{
   close: [restoreFocus?: boolean];
 }>();
 
-const { closeReservedWorktreeTab, openWorktree: navigateToWorktree, reserveWorktreeTab } = useWorktreeNavigation();
+const { closeReservedWorktreeTab, openWorktree, reserveWorktreeTab } = useWorktreeNavigation();
 const worktreeCache = useRepositoryWorktreeCache();
+const { syncWorkspaces } = useWorkspaces();
 const createdWorktree = ref<Worktree | undefined>();
 const copyWarnings = computed(() => createdWorktree.value?.ignoredFileCopyWarnings ?? []);
 const hasCopyWarnings = computed(() => copyWarnings.value.length > 0);
@@ -46,35 +45,37 @@ const paletteSummary = computed(() => {
   return createdWorktree.value?.workspaceId ?? props.repositoryId;
 });
 
-const openWorktree = async (worktree: Worktree, reservedTab?: Window) => {
-  await navigateToWorktree(worktree, reservedTab);
-  emit('close', false);
-};
-
 const createOrOpenWorktree = async () => {
-  if (branchName.value === '' || isCreating.value) {
+  if (isCreating.value || (!createdWorktree.value && branchName.value === '')) {
     return;
   }
 
   isCreating.value = true;
   clearActionError();
-  createdWorktree.value = undefined;
-
-  const reservedTab = reserveWorktreeTab();
 
   try {
-    const worktree = await createRepositoryWorktree(props.repositoryId, { branchRef: branchName.value });
-    recordCreatedWorktree(worktreeCache, worktree);
-    if ((worktree.ignoredFileCopyWarnings?.length ?? 0) > 0) {
-      closeReservedWorktreeTab(reservedTab);
-      createdWorktree.value = worktree;
-      query.value = '';
-      return;
+    reserveWorktreeTab();
+    let worktree = createdWorktree.value;
+    if (worktree) {
+      await syncWorkspaces();
+    } else {
+      worktree = await createRepositoryWorktree(props.repositoryId, { branchRef: branchName.value });
+      worktreeCache.upsert(worktree);
+      const discovery = syncWorkspaces({ afterMutation: true });
+      if ((worktree.ignoredFileCopyWarnings?.length ?? 0) > 0) {
+        closeReservedWorktreeTab();
+        createdWorktree.value = worktree;
+        query.value = '';
+        return;
+      }
+
+      await discovery;
     }
 
-    await openWorktree(worktree, reservedTab);
+    const changedWorkspace = await openWorktree(worktree);
+    emit('close', !changedWorkspace);
   } catch (requestError) {
-    closeReservedWorktreeTab(reservedTab);
+    closeReservedWorktreeTab();
     setActionError(requestError, 'Worktree request failed');
   } finally {
     isCreating.value = false;
@@ -88,11 +89,9 @@ const paletteResults = computed<PaletteResult[]>(() => {
         id: 'open-created-worktree',
         label: `Open ${createdWorktree.value.workspaceId}`,
         actionLabel: 'Open worktree',
-        isDisabled: false,
+        isDisabled: isCreating.value,
         run: () => {
-          if (createdWorktree.value) {
-            void openWorktree(createdWorktree.value, reserveWorktreeTab());
-          }
+          void createOrOpenWorktree();
         }
       }
     ];

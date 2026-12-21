@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted, ref } from 'vue';
 import { RouterView } from 'vue-router';
 import CommandPalette from '@/features/command-palette/CommandPalette.vue';
 import { useActiveWorkspaces } from '@/features/workspaces/composables/useActiveWorkspaces';
@@ -10,6 +10,7 @@ import { applyThemeAccentColor, storedThemeAccentColor } from '@/utils/theme';
 const { loadSettings } = useSettingsStore();
 const { syncActiveWorkspaces } = useActiveWorkspaces();
 const { syncWorkspaces } = useWorkspaces();
+const isCommandPaletteOpen = ref(false);
 
 applyThemeAccentColor(storedThemeAccentColor());
 
@@ -26,12 +27,12 @@ onMounted(async () => {
 </script>
 
 <template>
-  <main>
+  <main :inert="isCommandPaletteOpen">
     <RouterView v-slot="{ Component, route }">
       <component :is="Component" :key="route.fullPath" />
     </RouterView>
-    <CommandPalette />
   </main>
+  <CommandPalette v-model:open="isCommandPaletteOpen" />
 </template>
 
 <style scoped>

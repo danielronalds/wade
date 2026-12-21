@@ -18,14 +18,12 @@ export const getWorkspacePresentation = (workspace: WorkspacePresentationInput):
   const root = getWorkspaceDisplayRoot(workspace);
   const branch = getWorkspaceDisplayBranch(workspace);
 
-  return createWorkspacePresentation(root, branch);
+  return {
+    root,
+    branch,
+    title: branch === '' ? root : `${root} ${branch}`
+  };
 };
-
-const createWorkspacePresentation = (root: string, branch: string): WorkspacePresentation => ({
-  root,
-  branch,
-  title: branch === '' ? root : `${root} ${branch}`
-});
 
 const getWorkspaceDisplayRoot = (workspace: WorkspacePresentationInput) => workspace.repositoryId ?? workspace.name;
 

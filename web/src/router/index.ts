@@ -1,4 +1,9 @@
-import { createRouter, createWebHistory } from 'vue-router';
+import {
+  createRouter,
+  createWebHistory,
+  type RouteLocationNormalized,
+  type RouteLocationNormalizedLoaded
+} from 'vue-router';
 import { useWorkspaceSessionStore } from '@/stores/useWorkspaceSessionStore';
 import HomeView from '@/views/home/HomeView.vue';
 import SettingsView from '@/views/settings/SettingsView.vue';
@@ -28,11 +33,22 @@ export const router = createRouter({
   ]
 });
 
-router.beforeResolve(async (to) => {
+let pendingWorkspaceNavigation: { from: RouteLocationNormalizedLoaded; to: RouteLocationNormalized } | undefined;
+
+export const isPreparingWorkspaceNavigation = () => pendingWorkspaceNavigation?.from === router.currentRoute.value;
+
+router.beforeResolve(async (to, from) => {
   if (to.name !== 'workspace') {
     return;
   }
 
   const workspaceId = String(to.params.workspaceId ?? '');
-  await useWorkspaceSessionStore().prepareWorkspaceSession(workspaceId);
+  pendingWorkspaceNavigation = { from, to };
+  try {
+    await useWorkspaceSessionStore().prepareWorkspaceSession(workspaceId);
+  } finally {
+    if (pendingWorkspaceNavigation?.to === to) {
+      pendingWorkspaceNavigation = undefined;
+    }
+  }
 });

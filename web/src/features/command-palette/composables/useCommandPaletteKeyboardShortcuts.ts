@@ -13,9 +13,8 @@ export const useCommandPaletteKeyboardShortcuts = ({
       isPhysicalAltGraphPressed = true;
     }
 
-    if (isCtrlAltWorktreeShortcut(event, isPhysicalAltGraphPressed)) {
+    if (isCtrlAltWorktreeShortcut(event, isPhysicalAltGraphPressed) && openWorktreePicker()) {
       stopEvent(event);
-      openWorktreePicker();
       return;
     }
 
@@ -50,13 +49,13 @@ export const useCommandPaletteKeyboardShortcuts = ({
   onMounted(() => {
     window.addEventListener('keydown', handleKeydown, true);
     window.addEventListener('keyup', handleKeyup, true);
-    window.addEventListener('blur', resetPhysicalAltGraph, true);
+    window.addEventListener('blur', resetPhysicalAltGraph);
   });
 
   onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleKeydown, true);
     window.removeEventListener('keyup', handleKeyup, true);
-    window.removeEventListener('blur', resetPhysicalAltGraph, true);
+    window.removeEventListener('blur', resetPhysicalAltGraph);
     resetPhysicalAltGraph();
   });
 };
@@ -65,7 +64,7 @@ type CommandPaletteKeyboardShortcutsOptions = {
   openActiveWorkspacePicker: () => void;
   openCommandPalette: () => void;
   openWorkspacePicker: () => void;
-  openWorktreePicker: () => void;
+  openWorktreePicker: () => boolean;
 };
 
 const isPhysicalAltGraphKeydown = (event: KeyboardEvent) => event.key === 'AltGraph';
@@ -73,11 +72,12 @@ const isPhysicalAltGraphKeydown = (event: KeyboardEvent) => event.key === 'AltGr
 const isPhysicalAltGraphKeyup = (event: KeyboardEvent) => event.key === 'AltGraph' || event.code === 'AltRight';
 
 const isCtrlAltWorktreeShortcut = (event: KeyboardEvent, isPhysicalAltGraphPressed: boolean) =>
+  !event.isComposing &&
   event.ctrlKey &&
   event.altKey &&
   !event.metaKey &&
   !event.shiftKey &&
-  event.code === 'KeyS' &&
+  (event.key.toLowerCase() === 's' || event.code === 'KeyS') &&
   !isPhysicalAltGraphPressed;
 
 const isCtrlShortcut = (event: KeyboardEvent, key: string) =>
